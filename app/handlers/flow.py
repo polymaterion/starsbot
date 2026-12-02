@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
@@ -101,6 +102,18 @@ async def start_flow(cb: CallbackQuery, state: FSMContext):
     await show_step(cb.bot, state, cb.message.chat.id, 1)
 
 
+async def _hide_self_button(bot, ref: Ref | None) -> None:
+    """Сразу убираем кнопку «Купить для себя»: проверка получателя у Hex занимает время, и без этого непонятно,
+    что нажатие принято. Если проверка не пройдёт, шаг 1 перерисуется с этой кнопкой заново."""
+    if not ref:
+        return
+    try:
+        await bot.edit_message_reply_markup(chat_id=ref.chat_id, message_id=ref.message_id,
+                                            reply_markup=K.step_back())
+    except TelegramBadRequest:
+        pass
+
+
 async def _accept_username(bot, state: FSMContext, chat_id: int, name: str) -> None:
     d = await state.get_data()
     if not USERNAME_RE.match(name):
@@ -122,6 +135,7 @@ async def _accept_username(bot, state: FSMContext, chat_id: int, name: str) -> N
 @router.message(Buy.username, F.text)
 async def got_username(m: Message, state: FSMContext):
     await try_delete(m)
+    await _hide_self_button(m.bot, Ref.from_dict((await state.get_data()).get("ref")))
     await _accept_username(m.bot, state, m.chat.id, m.text.strip().lstrip("@"))
 
 
@@ -136,6 +150,7 @@ async def buy_for_self(cb: CallbackQuery, state: FSMContext):
         await cb.answer(t("alert.no_username"), show_alert=True)
         return
     await cb.answer()
+    await _hide_self_button(cb.bot, Ref.of(cb.message))
     await _accept_username(cb.bot, state, cb.message.chat.id, cb.from_user.username)
 
 

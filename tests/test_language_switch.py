@@ -59,7 +59,7 @@ async def test_profile_shows_language_button_and_language_list(h):
 
     await h.click(100, "lang")
     langs = {b.callback_data: b.text for b in buttons(h.session.of(EditMessageMedia)[-1].reply_markup)}
-    assert langs["lang:ru"] == "🇷🇺 Русский ✅"            # текущий отмечен галочкой в конце
+    assert langs["lang:ru"] == "✅ 🇷🇺 Русский"            # текущий отмечен галочкой в начале (станет премиум-иконкой)
     assert langs["lang:tk"] == "🇹🇲 Türkmençe"
     assert "profile" in langs                               # кнопка «Назад» в профиль
 
@@ -247,8 +247,8 @@ async def test_picker_can_be_switched_off(h, monkeypatch):
     assert "Добро пожаловать" in h.session.of(SendPhoto)[-1].caption
 
 
-# ───────── премиум-эмодзи языка и флагов ─────────
-async def test_premium_emoji_for_language_icon_and_flags(env):
+# ───────── премиум-эмодзи на экранах языка ─────────
+async def test_premium_emoji_on_language_tab(env):
     deps.catalog = Catalog(deps.hexc)
     hp = Harness(premium=True)
     await hp.click(100, "profile")
@@ -258,10 +258,11 @@ async def test_premium_emoji_for_language_icon_and_flags(env):
     await hp.click(100, "lang")
     media = hp.session.of(EditMessageMedia)[-1]
     assert '<tg-emoji emoji-id="5879585266426973039">🌐</tg-emoji>' in media.media.caption           # 🌐 в заголовке
-    assert '<tg-emoji emoji-id="5291734595862018096">🇷🇺</tg-emoji>' in media.media.caption           # флаг в тексте
+    assert "Текущий язык: <b>🇷🇺 Русский</b>" in media.media.caption
     langs = {b.callback_data: b for b in buttons(media.reply_markup)}
-    assert langs["lang:ru"].icon_custom_emoji_id == "5291734595862018096" and langs["lang:ru"].text == "Русский ✅"
-    assert langs["lang:tk"].icon_custom_emoji_id == "5292055356904585500" and langs["lang:tk"].text == "Türkmençe"
+    assert langs["lang:ru"].icon_custom_emoji_id == "5985596818912712352"                              # ✅ у выбранного
+    assert langs["lang:ru"].text == "🇷🇺 Русский"
+    assert langs["lang:tk"].icon_custom_emoji_id is None and langs["lang:tk"].text == "🇹🇲 Türkmençe"
 
 
 async def test_premium_emoji_on_first_start_picker(env, monkeypatch):
@@ -273,5 +274,5 @@ async def test_premium_emoji_on_first_start_picker(env, monkeypatch):
     photo = hp.session.of(SendPhoto)[-1]
     assert '<tg-emoji emoji-id="5879585266426973039">🌐</tg-emoji>' in photo.caption
     langs = {b.callback_data: b for b in buttons(photo.reply_markup)}
-    assert langs["langs:ru"].icon_custom_emoji_id == "5291734595862018096" and langs["langs:ru"].text == "Русский"
-    assert langs["langs:tk"].icon_custom_emoji_id == "5292055356904585500" and langs["langs:tk"].text == "Türkmençe"
+    assert langs["langs:ru"].text == "🇷🇺 Русский" and langs["langs:ru"].icon_custom_emoji_id is None
+    assert langs["langs:tk"].text == "🇹🇲 Türkmençe" and langs["langs:tk"].icon_custom_emoji_id is None

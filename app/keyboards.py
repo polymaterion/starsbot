@@ -81,7 +81,8 @@ def language_menu(first: bool = False) -> InlineKeyboardMarkup:
     иначе вкладка «Язык» в профиле, текущий язык отмечен галочкой."""
     cur = i18n.current_lang()
     prefix = "langs" if first else "lang"
-    rows = [[(i18n.language_name(code) + (" ✅" if not first and code == cur else ""), f"{prefix}:{code}")]
+    # Telegram делает иконкой только ПЕРВЫЙ эмодзи кнопки: у выбранного языка это галочка ✅.
+    rows = [[(("✅ " if not first and code == cur else "") + i18n.language_name(code), f"{prefix}:{code}")]
             for code in i18n.ordered_languages()]
     if not first:
         rows.append([(t("btn.back"), "profile")])
