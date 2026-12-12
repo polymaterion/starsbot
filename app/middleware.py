@@ -4,6 +4,7 @@ from typing import Any, Awaitable, Callable
 
 from aiogram import BaseMiddleware
 from aiogram.types import CallbackQuery, Message, TelegramObject
+from sqlalchemy.exc import IntegrityError
 
 from app import db, i18n
 from app.config import get_settings
@@ -25,7 +26,11 @@ class UserMiddleware(BaseMiddleware):
                 s.add(user)
             elif user.username != tg.username:
                 user.username = tg.username
-            await s.commit()
+            try:
+                await s.commit()
+            except IntegrityError:                   # два первых апдейта нового клиента одновременно
+                await s.rollback()
+                user = await s.get(User, tg.id)
         if user.is_banned and tg.id not in get_settings().admin_id_list:
             if isinstance(event, CallbackQuery):
                 await event.answer(t("ban.alert"), show_alert=True)

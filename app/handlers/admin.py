@@ -43,7 +43,7 @@ async def cmd_rate(m: Message, command: CommandObject):
         if command.args:
             try:
                 v = Decimal(command.args.strip().replace(",", "."))
-                assert v > 0
+                assert 0 < v <= 1000
             except (InvalidOperation, AssertionError):
                 await m.answer(t("adm.fmt.rate"))
                 return
@@ -134,7 +134,7 @@ async def cmd_credit(m: Message, command: CommandObject):
     parts = (command.args or "").split()
     try:
         uid, amount = int(parts[0]), Decimal(parts[1].replace(",", "."))
-        assert amount > 0
+        assert 0 < amount <= 1_000_000
     except (IndexError, ValueError, InvalidOperation, AssertionError):
         await m.answer(t("adm.fmt.credit"))
         return

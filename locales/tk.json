@@ -66,6 +66,7 @@
   "alert.cancelled": "Ýatyryldy",
   "alert.cannot_cancel": "Bu tölegi indi ýatyryp bolmaýar (ol barlagda ýa-da tamamlandy).",
   "alert.stale_button": "Düwme könelipdir. Menýuny açyň: /start",
+  "alert.recipient_failed": "Alyjy barlagdan geçmedi. Ulanyjy adyny barlaň.",
   "paid.balance": "✅ <b>Sargyt #{id} bot balansyndan tölendi</b>\n\nHasapdan çykaryldy: <b>{amount} TMT</b>.\nHaryt iberilýär — bu adatça birnäçe minut alýar, netijäni size habar bereris.",
   "balance.screen": "👛 <b>Botdaky balans</b>\n\nHasabyňyzda: <b>{amount} TMT</b>\n\nBalansy tassyklamasyz sargytlara sarp edip bilersiňiz.",
   "topup.ask": "➕ <b>Balansy doldurmak</b>\n\n✏️ Dolduryljak mukdary TMT-de giriziň ({min}–{max}):",

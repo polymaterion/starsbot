@@ -1,4 +1,5 @@
 """Сквозной прогон: настоящий Dispatcher + двойник Telegram-сессии."""
+import asyncio
 from datetime import datetime
 from io import BytesIO
 
@@ -71,19 +72,30 @@ class Harness:
         self.uid += 1
         return self.uid
 
-    async def say(self, uid, text=None, photo=False, username="client"):
+    async def settle(self):
+        """Дождаться фоновых задач бота (проверка получателя и т.п.), как это сделал бы реальный event loop."""
+        await asyncio.sleep(0)
+        pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        if pending:
+            await asyncio.wait(pending, timeout=5)
+
+    async def say(self, uid, text=None, photo=False, username="client", settle=True):
         msg = Message(message_id=self._next(), date=datetime.now(), chat=Chat(id=uid, type="private"),
                       from_user=tg_user(uid, username), text=text,
                       photo=[PhotoSize(file_id="f1", file_unique_id="u1", width=1, height=1)] if photo else None)
         await self.dp.feed_update(self.bot, Update(update_id=self._next(), message=msg))
+        if settle:
+            await self.settle()
 
-    async def click(self, uid, data, chat_id=None, photo_msg=True, username="client"):
+    async def click(self, uid, data, chat_id=None, photo_msg=True, username="client", settle=True):
         chat_id = chat_id or uid
         msg = Message(message_id=500, date=datetime.now(), chat=Chat(id=chat_id, type="private" if chat_id > 0 else "supergroup"),
                       photo=[PhotoSize(file_id="b", file_unique_id="b", width=1, height=1)] if photo_msg else None,
                       caption="card" if chat_id < 0 else None)
         cb = CallbackQuery(id=str(self._next()), from_user=tg_user(uid, username), chat_instance="x", data=data, message=msg)
         await self.dp.feed_update(self.bot, Update(update_id=self._next(), callback_query=cb))
+        if settle:
+            await self.settle()
 
 
 @pytest.fixture

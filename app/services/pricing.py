@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 import time
 from dataclasses import dataclass
 from decimal import ROUND_UP, Decimal
@@ -9,6 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import deps
 from app.config import get_settings
 from app.db import Setting
+
+
+log = logging.getLogger(__name__)
 
 
 class PriceUnavailable(Exception):
@@ -54,12 +59,35 @@ class Catalog:
         self._ttl = ttl
         self._at = 0.0
         self._by_code: dict[str, dict] = {}
+        self._task: asyncio.Task | None = None
+
+    async def _refresh(self) -> None:
+        products = await self._hex.products()
+        self._by_code = {p["code"]: p for p in products if "code" in p}
+        self._at = time.monotonic()
+
+    async def _refresh_bg(self) -> None:
+        try:
+            await self._refresh()
+        except Exception as e:
+            log.warning("catalog refresh failed: %s", e)
+            self._at = time.monotonic() - self._ttl + 10      # повторить через ~10 секунд
+        finally:
+            self._task = None
+
+    async def warm(self) -> None:
+        """Прогрев при старте: первый клиент не ждёт Hex."""
+        try:
+            await self._refresh()
+        except Exception as e:
+            log.warning("catalog warm-up failed: %s", e)
 
     async def _load(self) -> dict[str, dict]:
-        if time.monotonic() - self._at > self._ttl or not self._by_code:
-            products = await self._hex.products()
-            self._by_code = {p["code"]: p for p in products if "code" in p}
-            self._at = time.monotonic()
+        if not self._by_code:
+            await self._refresh()                             # самый первый раз ждать приходится
+        elif time.monotonic() - self._at > self._ttl and self._task is None:
+            # устаревший кэш отдаём сразу, свежие цены подтягиваем в фоне: шаги оформления не ждут Hex
+            self._task = asyncio.create_task(self._refresh_bg())
         return self._by_code
 
     @staticmethod

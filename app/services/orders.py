@@ -14,6 +14,12 @@ from app.services.pricing import Quote
 
 OPEN_STATUSES = ("awaiting_payment", "proof_sent")
 _alloc_lock = asyncio.Lock()
+_user_locks: dict[int, asyncio.Lock] = {}
+
+
+def user_lock(user_id: int) -> asyncio.Lock:
+    """Один клиент = одно создание платежа за раз: двойной клик не создаёт два заказа/пополнения."""
+    return _user_locks.setdefault(user_id, asyncio.Lock())
 
 
 class InsufficientBalance(Exception):

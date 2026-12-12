@@ -106,3 +106,16 @@ def _reset_i18n():
     yield
     i18n.use(None)
     i18n.reload()
+
+
+@pytest.fixture(autouse=True)
+def _reset_module_state():
+    """Модульное состояние (кэш проверок получателя, блокировки) не должно переживать тест: у каждого свой event loop."""
+    import asyncio
+    from app.handlers import flow
+    from app.services import orders
+    orders._user_locks.clear()
+    orders._alloc_lock = asyncio.Lock()
+    flow._checks.clear()
+    flow._bg.clear()
+    yield

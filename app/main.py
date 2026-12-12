@@ -36,6 +36,7 @@ async def main() -> None:
     await db.init_db(cfg.async_database_url)
     deps.hexc = HexClient(cfg.hex_api_key, cfg.hex_base_url)
     deps.catalog = Catalog(deps.hexc)
+    await deps.catalog.warm()
 
     bot = Bot(cfg.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     if cfg.premium_emoji:

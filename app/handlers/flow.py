@@ -1,10 +1,12 @@
 """Оформление заказа: Stars и Premium (3 шага) + оплата."""
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
+import time
 
 from aiogram import F, Router
-from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
@@ -15,10 +17,11 @@ from app.db import User
 from app.handlers.menu import show_main
 from app.i18n import t
 from app.services.hex_client import HexError
-from app.services.orders import InsufficientBalance, create_order, open_item
+from app.services.orders import InsufficientBalance, create_order, open_item, user_lock
 from app.services.pricing import PriceUnavailable, make_quote
 from app.ui import Ref, draw, render, try_delete
 
+log = logging.getLogger(__name__)
 router = Router()
 router.message.filter(F.chat.type == "private")
 
@@ -102,41 +105,87 @@ async def start_flow(cb: CallbackQuery, state: FSMContext):
     await show_step(cb.bot, state, cb.message.chat.id, 1)
 
 
-async def _hide_self_button(bot, ref: Ref | None) -> None:
-    """Сразу убираем кнопку «Купить для себя»: проверка получателя у Hex занимает время, и без этого непонятно,
-    что нажатие принято. Если проверка не пройдёт, шаг 1 перерисуется с этой кнопкой заново."""
-    if not ref:
-        return
+# Проверка получателя у Hex занимает секунды. Клиента на шаге 1 НЕ держим: следующий шаг показывается сразу,
+# а проверка идёт параллельно. Если получатель не подошёл, клиент возвращается на шаг 1 с предупреждением.
+# uid -> (product, username, task, время запуска)
+_checks: dict[int, tuple[str, str, asyncio.Task, float]] = {}
+_CHECK_TTL = 300         # секунд: успешный результат проверки переиспользуем 5 минут, потом проверяем заново
+_bg: set[asyncio.Task] = set()      # сильные ссылки, чтобы фоновые задачи не собрал GC
+
+
+async def _verify(product: str, name: str) -> str:
     try:
-        await bot.edit_message_reply_markup(chat_id=ref.chat_id, message_id=ref.message_id,
-                                            reply_markup=K.step_back())
-    except TelegramBadRequest:
-        pass
+        return "ok" if await deps.hexc.check_recipient(product, name) else "invalid"
+    except HexError:
+        return "error"
 
 
-async def _accept_username(bot, state: FSMContext, chat_id: int, name: str) -> None:
+async def _check_recipient(bot, state: FSMContext, chat_id: int, product: str, name: str) -> str:
+    """Проверяет получателя. Если он не подошёл и клиент всё ещё на нём, возвращает на шаг 1 с предупреждением."""
+    result = "error"
+    try:
+        result = await _verify(product, name)
+        if (await state.get_data()).get("username") == name:     # клиент не ушёл назад и не сменил получателя
+            if result == "ok":
+                await state.update_data(recipient_ok=True)
+            else:
+                await state.update_data(username=None, qty=None, months=None, recipient_ok=None)
+                note = t("warn.recipient_not_found", name=T.esc(name)) if result == "invalid" else t("warn.check_failed")
+                await show_step(bot, state, chat_id, 1, note)
+    except Exception:
+        log.exception("recipient check failed")
+    return result
+
+
+def _start_check(bot, state: FSMContext, chat_id: int, uid: int, product: str, name: str) -> asyncio.Task:
+    cur = _checks.get(uid)
+    if cur and cur[0] == product and cur[1] == name:
+        fresh = time.monotonic() - cur[3] < _CHECK_TTL
+        if not cur[2].done() or (fresh and not cur[2].cancelled() and cur[2].result() == "ok"):
+            return cur[2]          # такая же проверка уже идёт или недавно прошла: второй запрос к Hex не нужен
+    task = asyncio.create_task(_check_recipient(bot, state, chat_id, product, name))
+    _bg.add(task)
+    task.add_done_callback(_bg.discard)
+    _checks[uid] = (product, name, task, time.monotonic())
+    return task
+
+
+async def _recipient_ready(cb: CallbackQuery, state: FSMContext, d: dict) -> bool:
+    """Заказ создаём только для проверенного получателя; если проверка ещё идёт, ждём её результат."""
+    if d.get("recipient_ok"):
+        return True
+    uid, name = cb.from_user.id, d["username"]
+    product = "stars" if d["kind"] == "stars" else "premium_3m"
+    entry = _checks.get(uid)
+    task = entry[2] if entry and entry[0] == product and entry[1] == name \
+        else _start_check(cb.bot, state, cb.message.chat.id, uid, product, name)
+    try:
+        result = await asyncio.wait_for(asyncio.shield(task), timeout=30)
+    except asyncio.TimeoutError:
+        result = "error"
+    if result == "ok":
+        return True
+    await cb.answer(t("alert.recipient_failed"), show_alert=True)   # экран уже возвращён на шаг 1 фоновой проверкой
+    return False
+
+
+async def _accept_username(bot, state: FSMContext, chat_id: int, uid: int, name: str) -> None:
     d = await state.get_data()
     if not USERNAME_RE.match(name):
         await show_step(bot, state, chat_id, 1, t("warn.bad_username"))
         return
     product = "stars" if d["kind"] == "stars" else "premium_3m"
-    try:
-        valid = await deps.hexc.check_recipient(product, name)
-    except HexError:
-        await show_step(bot, state, chat_id, 1, t("warn.check_failed"))
-        return
-    if not valid:
-        await show_step(bot, state, chat_id, 1, t("warn.recipient_not_found", name=T.esc(name)))
-        return
-    await state.update_data(username=name)
-    await show_step(bot, state, chat_id, 2)
+    await state.update_data(username=name, recipient_ok=None)
+    task = _start_check(bot, state, chat_id, uid, product, name)
+    if task.done() and not task.cancelled() and task.result() == "ok":
+        await state.update_data(recipient_ok=True)
+    await show_step(bot, state, chat_id, 2)          # сразу следующий шаг, не дожидаясь Hex
 
 
-@router.message(Buy.username, F.text)
+@router.message(Buy.username, F.text, ~F.text.startswith("/"))
 async def got_username(m: Message, state: FSMContext):
     await try_delete(m)
-    await _hide_self_button(m.bot, Ref.from_dict((await state.get_data()).get("ref")))
-    await _accept_username(m.bot, state, m.chat.id, m.text.strip().lstrip("@"))
+    await _accept_username(m.bot, state, m.chat.id, m.from_user.id, m.text.strip().lstrip("@"))
 
 
 @router.callback_query(F.data == "self")
@@ -150,16 +199,15 @@ async def buy_for_self(cb: CallbackQuery, state: FSMContext):
         await cb.answer(t("alert.no_username"), show_alert=True)
         return
     await cb.answer()
-    await _hide_self_button(cb.bot, Ref.of(cb.message))
-    await _accept_username(cb.bot, state, cb.message.chat.id, cb.from_user.username)
+    await _accept_username(cb.bot, state, cb.message.chat.id, cb.from_user.id, cb.from_user.username)
 
 
-@router.message(Buy.quantity, F.text)
+@router.message(Buy.quantity, F.text, ~F.text.startswith("/"))
 async def got_quantity(m: Message, state: FSMContext):
     await try_delete(m)
     cfg = get_settings()
     raw = m.text.strip().replace(" ", "")
-    if not raw.isdigit() or not (cfg.stars_min <= int(raw) <= cfg.stars_max):
+    if not (raw.isascii() and raw.isdigit()) or not (cfg.stars_min <= int(raw) <= cfg.stars_max):
         await show_step(m.bot, state, m.chat.id, 2, t("warn.bad_quantity", min=cfg.stars_min, max=cfg.stars_max))
         return
     await state.update_data(qty=int(raw))
@@ -170,9 +218,12 @@ async def got_quantity(m: Message, state: FSMContext):
 async def pick_period(cb: CallbackQuery, state: FSMContext):
     d = await state.get_data()
     months = int(cb.data.split(":")[1])
-    if not d.get("username") or months not in PERIODS:
+    if not d.get("kind"):                                          # состояние потеряно (например, перезапуск бота)
         await cb.answer(t("alert.session_expired"), show_alert=True)
         await show_main(cb.bot, cb.message.chat.id, Ref.of(cb.message))
+        return
+    if d.get("kind") != "premium" or not d.get("username") or months not in PERIODS:
+        await cb.answer(t("alert.stale_button"))                   # старая кнопка или шаг уже изменился
         return
     await cb.answer()
     await state.update_data(months=months)
@@ -200,12 +251,23 @@ async def back(cb: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data.in_({"pay:tr", "pay:bal"}))
 async def pay(cb: CallbackQuery, state: FSMContext):
+    async with user_lock(cb.from_user.id):       # двойной клик не создаёт два заказа
+        await _pay(cb, state)
+
+
+async def _pay(cb: CallbackQuery, state: FSMContext):
     d = await state.get_data()
     kind, username = d.get("kind"), d.get("username")
-    if not kind or not username or not (d.get("qty") or d.get("months")):
+    if not kind:                                                   # состояние потеряно (например, перезапуск бота)
         await cb.answer(t("alert.session_expired"), show_alert=True)
         await state.clear()
         await show_main(cb.bot, cb.message.chat.id, Ref.of(cb.message))
+        return
+    ready = d.get("qty") if kind == "stars" else d.get("months")   # Stars: нужно количество, Premium: срок
+    if not username or not ready:                                  # шаг уже изменился (получатель не подошёл, «Назад»)
+        await cb.answer(t("alert.stale_button"))
+        return
+    if not await _recipient_ready(cb, state, d):
         return
     method = "balance" if cb.data == "pay:bal" else "transfer"
     cfg = get_settings()

@@ -19,7 +19,7 @@ from app.handlers.flow import show_open_payment
 from app.handlers.menu import show_main
 from app.i18n import t
 from app.services.notify import send_to_user
-from app.services.orders import create_topup, credit_balance, open_item
+from app.services.orders import create_topup, credit_balance, open_item, user_lock
 from app.ui import Ref, draw, render, try_delete
 from datetime import timedelta
 
@@ -62,7 +62,7 @@ async def cb_topup(cb: CallbackQuery, state: FSMContext):
                K.back("balance"))
 
 
-@router.message(Top.amount, F.text, priv)
+@router.message(Top.amount, F.text, ~F.text.startswith("/"), priv)
 async def got_topup_amount(m: Message, state: FSMContext):
     await try_delete(m)
     cfg = get_settings()
@@ -70,13 +70,22 @@ async def got_topup_amount(m: Message, state: FSMContext):
         amount = Decimal(m.text.strip().replace(",", "."))
     except InvalidOperation:
         amount = Decimal(-1)
+    if not amount.is_finite():                       # «nan», «inf» и т.п.
+        amount = Decimal(-1)
     if not (cfg.topup_min_tmt <= amount <= cfg.topup_max_tmt):
         await draw(m.bot, state, m.chat.id, "balance",
                    t("topup.bad", min=cfg.topup_min_tmt, max=cfg.topup_max_tmt), K.back("balance"))
         return
     cents = int((amount * 100).to_integral_value())
-    async with db.Session() as s:
-        tp = await create_topup(s, user_id=m.from_user.id, amount_cents=cents)
+    async with user_lock(m.from_user.id):        # двойной ввод суммы не создаёт два пополнения
+        async with db.Session() as s:
+            item = await open_item(s, m.from_user.id)
+            if item:
+                ref = Ref.from_dict((await state.get_data()).get("ref"))
+                await state.clear()
+                await show_open_payment(m.bot, m.chat.id, ref, *item)
+                return
+            tp = await create_topup(s, user_id=m.from_user.id, amount_cents=cents)
     await draw(m.bot, state, m.chat.id, "payment",
                T.requisites(t("req.topup_title", id=tp.id), tp.total_cents, tp.requisite, cfg.payment_ttl_minutes)
                + "\n\n" + t("req.topup_note"),
@@ -121,15 +130,21 @@ async def on_proof(m: Message):
         if await s.get(ProofHash, digest):
             await m.answer(t("proof.duplicate"))
             return
+        model = Order if kind == "order" else Topup
+        res = await s.execute(update(model).where(model.id == obj.id, model.status == "awaiting_payment")
+                              .values(status="proof_sent", proof_attempts=model.proof_attempts + 1))
+        if res.rowcount != 1:                    # параллельный скриншот уже ушёл на проверку
+            await s.rollback()
+            await m.answer(t("proof.already_review"))
+            return
         s.add(ProofHash(sha256=digest, user_id=uid))
-        obj.proof_attempts += 1
-        obj.status = "proof_sent"
         try:
             await s.commit()
         except IntegrityError:
             await s.rollback()
             await m.answer(t("proof.duplicate_short"))
             return
+        await s.refresh(obj)
 
         user = await s.get(User, uid)
         label = t("adm.label.order", id=obj.id) if kind == "order" else t("adm.label.topup", id=obj.id)
