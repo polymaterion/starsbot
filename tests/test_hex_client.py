@@ -89,3 +89,10 @@ async def test_check_recipient_valid_flag():
         return httpx.Response(200, json={"valid": False})
 
     assert await client(handler).check_recipient("stars", "@durov") is False
+
+
+def test_default_base_url_points_to_current_hex_domain():
+    """Адрес по умолчанию: https://hexpay.top (в документации Hex: /api/reseller/v1/* равнозначен /api/reseller/*)."""
+    from app.config import Settings
+    s = Settings(bot_token="1:t", database_url="x", hex_api_key="k", admin_group_id=-1, _env_file=None)
+    assert s.hex_base_url == "https://hexpay.top/api/reseller/v1"

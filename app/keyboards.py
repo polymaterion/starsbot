@@ -59,8 +59,14 @@ def pay_methods(balance_cents: int) -> InlineKeyboardMarkup:
     ])
 
 
-def cancel_payment(kind: str, item_id: int) -> InlineKeyboardMarkup:
-    return _kb([[(t("btn.cancel"), f"cancel:{kind}:{item_id}")], [(t("btn.to_menu"), "menu")]])
+def pay_actions(kind: str, item_id: int) -> InlineKeyboardMarkup:
+    """Экран реквизитов: «Отмена» и «Я оплатил» (kind: o — заказ, t — пополнение)."""
+    return _kb([[(t("btn.cancel"), f"cancel:{kind}:{item_id}"), (t("btn.paid"), f"paid:{kind}:{item_id}")]])
+
+
+def proof_request(kind: str, item_id: int) -> InlineKeyboardMarkup:
+    """Экран «отправьте скриншот»: «Отмена» и возврат к реквизитам."""
+    return _kb([[(t("btn.cancel"), f"cancel:{kind}:{item_id}")], [(t("btn.back"), f"pback:{kind}:{item_id}")]])
 
 
 def waiting_check() -> InlineKeyboardMarkup:

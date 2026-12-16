@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     database_url: str
 
     hex_api_key: str
-    hex_base_url: str = "https://hexpay.live/api/reseller/v1"
+    hex_base_url: str = "https://hexpay.top/api/reseller/v1"
 
     pay_numbers: str = ""
     pay_note: str = ""

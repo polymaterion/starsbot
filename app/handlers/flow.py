@@ -35,6 +35,15 @@ class Buy(StatesGroup):
     confirm = State()
 
 
+def payment_text(kind: str, obj, prefix: str = "") -> str:
+    """Экран реквизитов: заказ (kind='order') или пополнение баланса (kind='topup')."""
+    ttl = get_settings().payment_ttl_minutes
+    if kind == "order":
+        return T.requisites(t("req.pay_title", id=obj.id), obj.total_cents, obj.requisite, ttl, prefix)
+    return T.requisites(t("req.topup_title", id=obj.id), obj.total_cents, obj.requisite, ttl, prefix) \
+        + "\n\n" + t("req.topup_note")
+
+
 async def show_open_payment(bot, chat_id: int, ref: Ref | None, kind: str, obj) -> None:
     """У клиента уже есть неоплаченный платёж — показываем его вместо нового."""
     cfg = get_settings()
@@ -42,10 +51,8 @@ async def show_open_payment(bot, chat_id: int, ref: Ref | None, kind: str, obj) 
         await render(bot, ref, chat_id, "payment",
                      t("review.screen", id=obj.id), K.waiting_check())
         return
-    title = t("req.pay_title", id=obj.id) if kind == "order" else t("req.topup_title", id=obj.id)
-    text = T.requisites(title, obj.total_cents, obj.requisite, cfg.payment_ttl_minutes,
-                        prefix=t("req.existing_prefix"))
-    await render(bot, ref, chat_id, "payment", text, K.cancel_payment("o" if kind == "order" else "t", obj.id))
+    text = payment_text(kind, obj, prefix=t("req.existing_prefix"))
+    await render(bot, ref, chat_id, "payment", text, K.pay_actions("o" if kind == "order" else "t", obj.id))
 
 
 async def show_step(bot, state: FSMContext, chat_id: int, n: int, note: str = "") -> None:
@@ -296,6 +303,5 @@ async def _pay(cb: CallbackQuery, state: FSMContext):
         await render(cb.bot, ref, cb.message.chat.id, "payment",
                      t("paid.balance", id=o.id, amount=T.money(o.total_cents)), K.waiting_check())
     else:
-        await render(cb.bot, ref, cb.message.chat.id, "payment",
-                     T.requisites(t("req.pay_title", id=o.id), o.total_cents, o.requisite, cfg.payment_ttl_minutes),
-                     K.cancel_payment("o", o.id))
+        shown = await render(cb.bot, ref, cb.message.chat.id, "payment", payment_text("order", o), K.pay_actions("o", o.id))
+        await state.update_data(pay_ref=shown.to_dict())       # чтобы после скриншота заменить этот экран на «на проверке»

@@ -135,7 +135,7 @@ async def test_full_stars_purchase_via_transfer(h):
     assert "[3/3]" in last_text(h) and "TMT" in last_text(h)
 
     await h.click(uid, "pay:tr")
-    assert "Переведите ровно" in last_text(h)
+    assert "на номер <code>" in last_text(h)
     async with db.Session() as s:
         o = await s.get(Order, 1)
         assert o.status == "awaiting_payment" and o.requisite in ("99361000001", "99361000002")

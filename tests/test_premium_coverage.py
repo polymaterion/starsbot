@@ -62,7 +62,7 @@ def test_all_client_keyboards_are_fully_premium(lang):
     boards = {
         "main": K.main(), "back": K.back(), "step1": K.step1(), "step_back": K.step_back(),
         "periods": K.premium_periods({3: 100, 6: 200, 12: 300}), "pay": K.pay_methods(500),
-        "cancel": K.cancel_payment("o", 1), "waiting": K.waiting_check(), "balance": K.balance_menu(),
+        "pay_actions": K.pay_actions("o", 1), "proof_ask": K.proof_request("o", 1), "waiting": K.waiting_check(), "balance": K.balance_menu(),
         "profile": K.profile_menu(2), "lang_tab": K.language_menu(), "lang_first": K.language_menu(first=True),
     }
     for name, board in boards.items():

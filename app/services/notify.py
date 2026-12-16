@@ -34,7 +34,8 @@ async def notify_admins(bot: Bot, text: str, kb: InlineKeyboardMarkup | None = N
     return sent
 
 
-async def send_to_user(bot: Bot, chat_id: int, build: Callable[[], str], kb: InlineKeyboardMarkup | None = None) -> bool:
+async def send_to_user(bot: Bot, chat_id: int, build: Callable[[], str],
+                       kb: InlineKeyboardMarkup | Callable[[], InlineKeyboardMarkup] | None = None) -> bool:
     """Сообщение клиенту на ЕГО языке (из профиля), а не на языке того, кто вызвал действие.
     build — функция без аргументов, возвращающая текст; вызывается внутри языкового контекста получателя."""
     lang = None
@@ -46,4 +47,5 @@ async def send_to_user(bot: Bot, chat_id: int, build: Callable[[], str], kb: Inl
         log.exception("cannot load language of %s", chat_id)
     with i18n.lang_ctx(lang):
         text = build()
-    return await safe_send(bot, chat_id, text, kb)
+        markup = kb() if callable(kb) else kb       # кнопки тоже на языке получателя
+    return await safe_send(bot, chat_id, text, markup)

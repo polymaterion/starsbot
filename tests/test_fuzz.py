@@ -19,7 +19,7 @@ from test_handlers_smoke import GROUP, Harness
 
 CLICKS = ["stars", "premium", "self", "back", "menu", "prem:3", "prem:6", "prem:12", "pay:tr", "pay:bal", "balance",
           "topup", "profile", "history", "lang", "lang:tk", "lang:ru", "langs:tk", "cancel:o:1", "cancel:t:1", "noop:x",
-          "prem:99", "lang:xx"]
+          "prem:99", "lang:xx", "paid:o:1", "paid:t:1", "pback:o:1", "pback:t:1", "paid:o:2", "cancel:o:3"]
 TEXTS = ["durov", "nobody", "100", "50", "1 000", "abc", "/start", "12.5", "5", "²", "@kabul", "/help", "a" * 40,
          "<b>x</b>", "99999999", "nan"]
 ADMIN = ["adm:ok:o:1", "adm:no:o:1", "adm:ok:t:1", "adm:no:t:1", "adm:ok:o:2", "adm:no:o:2", "pr:ok:1", "pr:no:1", "adm:zzz:o:1"]

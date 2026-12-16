@@ -79,12 +79,11 @@ def requisites(title: str, total_cents: int, number: str | None, ttl_min: int, p
         parts += [prefix, ""]
     parts += [
         f"💳 <b>{title}</b>", "",
-        t("req.transfer", amount=money(total_cents)),
-        f"<code>{esc(number) if number else t('req.no_number')}</code>",
+        t("req.transfer", amount=money(total_cents), number=esc(number) if number else t("req.no_number")),
     ]
     if cfg.pay_note:
         parts.append(esc(cfg.pay_note))
-    parts += ["", t("req.exact"), t("req.send_proof"), t("req.ttl", ttl=ttl_min)]
+    parts += ["", t("req.exact"), t("req.ttl", ttl=ttl_min)]
     return "\n".join(parts)
 
 

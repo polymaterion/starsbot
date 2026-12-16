@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from app import db, keyboards as K, texts as T
 from app.config import get_settings
 from app.db import Order, ProofHash, Topup, User, utcnow
-from app.handlers.flow import show_open_payment
+from app.handlers.flow import payment_text, show_open_payment
 from app.handlers.menu import show_main
 from app.i18n import t
 from app.services.notify import send_to_user
@@ -86,11 +86,10 @@ async def got_topup_amount(m: Message, state: FSMContext):
                 await show_open_payment(m.bot, m.chat.id, ref, *item)
                 return
             tp = await create_topup(s, user_id=m.from_user.id, amount_cents=cents)
-    await draw(m.bot, state, m.chat.id, "payment",
-               T.requisites(t("req.topup_title", id=tp.id), tp.total_cents, tp.requisite, cfg.payment_ttl_minutes)
-               + "\n\n" + t("req.topup_note"),
-               K.cancel_payment("t", tp.id))
+    await draw(m.bot, state, m.chat.id, "payment", payment_text("topup", tp), K.pay_actions("t", tp.id))
+    shown = (await state.get_data()).get("ref")
     await state.clear()
+    await state.update_data(pay_ref=shown)                      # чтобы после скриншота заменить этот экран на «на проверке»
 
 
 # ── отмена клиентом ──────────────────────────────────────────────────
@@ -105,14 +104,54 @@ async def cb_cancel(cb: CallbackQuery, state: FSMContext):
     await state.clear()
     if res.rowcount:
         await cb.answer(t("alert.cancelled"))
-        await show_main(cb.bot, cb.message.chat.id, Ref.of(cb.message), t("cancel.done"))
+        await render(cb.bot, Ref.of(cb.message), cb.message.chat.id, "payment", t("cancel.done"), K.waiting_check())
     else:
         await cb.answer(t("alert.cannot_cancel"), show_alert=True)
 
 
+# ── «Я оплатил»: запрос скриншота ────────────────────────────────────
+async def _own_item(cb: CallbackQuery):
+    _, kind_c, sid = cb.data.split(":")
+    async with db.Session() as s:
+        obj = await s.get(Order if kind_c == "o" else Topup, int(sid))
+    if obj is None or obj.user_id != cb.from_user.id:
+        return None
+    return ("order" if kind_c == "o" else "topup"), kind_c, obj
+
+
+@router.callback_query(F.data.startswith("paid:"))
+async def cb_paid(cb: CallbackQuery, state: FSMContext):
+    item = await _own_item(cb)
+    if not item or item[2].status not in ("awaiting_payment", "proof_sent"):
+        await cb.answer(t("alert.stale_button"))
+        return
+    _, kind_c, obj = item
+    await cb.answer()
+    if obj.status == "proof_sent":                              # скриншот уже на проверке
+        await render(cb.bot, Ref.of(cb.message), cb.message.chat.id, "payment", t("review.screen", id=obj.id), K.waiting_check())
+        return
+    number = T.esc(obj.requisite) if obj.requisite else t("req.no_number")
+    shown = await render(cb.bot, Ref.of(cb.message), cb.message.chat.id, "payment",
+                         t("proof.ask", amount=T.money(obj.total_cents), number=number), K.proof_request(kind_c, obj.id))
+    await state.update_data(pay_ref=shown.to_dict())
+
+
+@router.callback_query(F.data.startswith("pback:"))
+async def cb_pay_back(cb: CallbackQuery, state: FSMContext):
+    item = await _own_item(cb)
+    if not item or item[2].status != "awaiting_payment":
+        await cb.answer(t("alert.stale_button"))
+        return
+    kind, kind_c, obj = item
+    await cb.answer()
+    shown = await render(cb.bot, Ref.of(cb.message), cb.message.chat.id, "payment", payment_text(kind, obj),
+                         K.pay_actions(kind_c, obj.id))
+    await state.update_data(pay_ref=shown.to_dict())
+
+
 # ── приём скриншота ──────────────────────────────────────────────────
 @router.message(priv, F.photo | (F.document & F.document.mime_type.startswith("image/")))
-async def on_proof(m: Message):
+async def on_proof(m: Message, state: FSMContext):
     cfg = get_settings()
     uid = m.from_user.id
     async with db.Session() as s:
@@ -173,7 +212,12 @@ async def on_proof(m: Message):
             return
         obj.admin_msg_id = sent.message_id
         await s.commit()
-    await m.answer(t("proof.received"))
+    pay_ref = Ref.from_dict((await state.get_data()).get("pay_ref"))
+    if pay_ref:                                                 # экран оплаты/запроса скриншота становится «на проверке»
+        await render(m.bot, pay_ref, m.chat.id, "payment", t("review.screen", id=obj.id), K.waiting_check())
+        await state.update_data(pay_ref=None)
+    else:
+        await m.answer(t("proof.received"))
 
 
 # ── решение админа в группе ──────────────────────────────────────────
@@ -241,6 +285,7 @@ async def admin_decision(cb: CallbackQuery):
             if final:
                 await send_to_user(cb.bot, uid, lambda: t("notify.rejected_final", id=sid_i))
             else:
-                await send_to_user(cb.bot, uid, lambda: t("notify.rejected_retry", id=sid_i, left=left))
+                await send_to_user(cb.bot, uid, lambda: t("notify.rejected_retry", id=sid_i, left=left),
+                                   lambda: K.pay_actions(kind, sid_i))
             await cb.answer(t("adm.alert.rejected"))
             await _finish_card(cb, t("adm.verdict.rejected"))
